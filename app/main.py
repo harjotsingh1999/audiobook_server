@@ -105,8 +105,8 @@ async def upload_pdf(
                 detail=f"Only English PDFs are supported. Detected language: {detected_lang or 'unknown'}"
             )
         
-        # Detect title
-        title = detect_title(pages_data)
+        # Detect title (pass filename as fallback)
+        title = detect_title(pages_data, filename=file.filename)
         
         # Get total pages
         total_pages = get_total_pages(pdf_bytes)
