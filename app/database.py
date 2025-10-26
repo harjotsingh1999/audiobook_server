@@ -14,8 +14,8 @@ if not DATABASE_URL:
     raise ValueError("DATABASE_URL not found in environment variables!")
 
 # Create database engine
-# echo=True shows SQL queries in console (useful for learning/debugging)
-engine = create_engine(DATABASE_URL, echo=True)
+# echo=False for production (reduces log noise)
+engine = create_engine(DATABASE_URL, echo=False)
 
 # Create session factory
 # Session is like a "conversation" with the database

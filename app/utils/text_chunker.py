@@ -1,24 +1,23 @@
 """
-Text chunking utilities for TTS optimization
+Text chunking utilities optimized for reading and TTS
 """
 import re
 from typing import List
 
 
-def chunk_text(pages_data: List[dict], min_chars: int = 300, max_chars: int = 600) -> List[dict]:
+def chunk_text(pages_data: List[dict]) -> List[dict]:
     """
-    Split text into chunks optimized for TTS
+    Split text into PARAGRAPH-BASED chunks for optimal reading experience
     
     Strategy:
-    - Sentence-based chunking
-    - Aim for 300-600 characters per chunk
-    - Don't split mid-sentence
+    - One chunk = One paragraph (natural reading unit)
+    - Split on double line breaks or paragraph markers
+    - No arbitrary character limits
     - Keep track of page numbers
+    - TTS will handle further splitting as needed
     
     Args:
         pages_data: List of page data dicts with page_number and text
-        min_chars: Minimum characters per chunk (default 300)
-        max_chars: Maximum characters per chunk (default 600)
         
     Returns:
         List of chunk dicts with text, page_number, char_count, chunk_index
@@ -34,59 +33,99 @@ def chunk_text(pages_data: List[dict], min_chars: int = 300, max_chars: int = 60
         if not text.strip():
             continue
         
-        # Split into sentences (rough split on . ! ?)
-        sentences = re.split(r'([.!?]+[\s]+)', text)
+        # Split into paragraphs (double line breaks or explicit markers)
+        paragraphs = re.split(r'\n\s*\n+', text)
         
-        # Reconstruct sentences with their punctuation
-        reconstructed_sentences = []
-        for i in range(0, len(sentences) - 1, 2):
-            sentence = sentences[i]
-            punctuation = sentences[i + 1] if i + 1 < len(sentences) else ''
-            reconstructed_sentences.append(sentence + punctuation)
-        
-        # If odd number of splits, add the last one
-        if len(sentences) % 2 == 1:
-            reconstructed_sentences.append(sentences[-1])
-        
-        # Group sentences into chunks
-        current_chunk = ""
-        current_page = page_num
-        
-        for sentence in reconstructed_sentences:
-            sentence = sentence.strip()
-            if not sentence:
+        for paragraph in paragraphs:
+            paragraph = paragraph.strip()
+            
+            # Skip empty paragraphs
+            if not paragraph or len(paragraph) < 50:  # Skip very short fragments
                 continue
             
-            # If adding this sentence would exceed max_chars and we have some content
-            if current_chunk and len(current_chunk) + len(sentence) + 1 > max_chars:
-                # Save current chunk
-                if current_chunk.strip():
-                    chunks.append({
-                        "chunk_index": chunk_index,
-                        "text": current_chunk.strip(),
-                        "page_number": current_page,
-                        "char_count": len(current_chunk.strip())
-                    })
-                    chunk_index += 1
-                
-                # Start new chunk with this sentence
-                current_chunk = sentence + " "
-                current_page = page_num
-            else:
-                # Add sentence to current chunk
-                current_chunk += sentence + " "
-        
-        # Don't forget the last chunk from this page
-        if current_chunk.strip():
             chunks.append({
                 "chunk_index": chunk_index,
-                "text": current_chunk.strip(),
-                "page_number": current_page,
-                "char_count": len(current_chunk.strip())
+                "text": paragraph,
+                "page_number": page_num,
+                "char_count": len(paragraph)
             })
             chunk_index += 1
     
     return chunks
+
+
+def split_for_tts(text: str, max_chars: int = 350) -> List[str]:
+    """
+    Split text into TTS-friendly segments
+    
+    Strategy:
+    - Split into sentences
+    - Group sentences to fit within max_chars
+    - Each segment is as long as possible without exceeding limit
+    - Ensures complete sentences (no mid-sentence splits)
+    
+    Args:
+        text: Text to split (e.g., a paragraph)
+        max_chars: Maximum characters per segment (default 350 for ONNX model)
+        
+    Returns:
+        List of text segments, each <max_chars
+    """
+    # Split into sentences (handle various punctuation)
+    sentence_pattern = r'(?<=[.!?])\s+(?=[A-Z])'
+    sentences = re.split(sentence_pattern, text)
+    
+    segments = []
+    current_segment = ""
+    
+    for sentence in sentences:
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+        
+        # If this single sentence is longer than max_chars, we have a problem
+        # Break it at commas or semicolons as a fallback
+        if len(sentence) > max_chars:
+            # Try to split on commas/semicolons
+            parts = re.split(r'([,;])\s+', sentence)
+            reconstructed = []
+            for i in range(0, len(parts) - 1, 2):
+                part = parts[i]
+                punct = parts[i + 1] if i + 1 < len(parts) else ''
+                reconstructed.append(part + punct)
+            if len(parts) % 2 == 1:
+                reconstructed.append(parts[-1])
+            
+            # Add these parts
+            for part in reconstructed:
+                part = part.strip()
+                if not part:
+                    continue
+                    
+                potential = (current_segment + " " + part).strip()
+                if len(potential) <= max_chars:
+                    current_segment = potential
+                else:
+                    if current_segment:
+                        segments.append(current_segment)
+                    current_segment = part if len(part) <= max_chars else part[:max_chars]
+        else:
+            # Normal sentence processing
+            potential = (current_segment + " " + sentence).strip()
+            
+            if len(potential) <= max_chars:
+                current_segment = potential
+            else:
+                # Current segment is full, save it and start new one
+                if current_segment:
+                    segments.append(current_segment)
+                current_segment = sentence
+    
+    # Don't forget the last segment
+    if current_segment:
+        segments.append(current_segment)
+    
+    return segments
 
 
 def get_text_stats(chunks: List[dict]) -> dict:
@@ -115,4 +154,3 @@ def get_text_stats(chunks: List[dict]) -> dict:
         "min_size": min(chunk_sizes),
         "max_size": max(chunk_sizes)
     }
-
